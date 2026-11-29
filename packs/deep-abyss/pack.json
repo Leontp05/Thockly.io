@@ -4,7 +4,7 @@
   "name": "Deep Abyss (demo)",
   "author": "Thockly built-in (synthesized)",
   "license": "CC0",
-  "description": "Deep, damped thock. Low end heavy with almost no ping — foam-modded vibes.",
+  "description": "Deep, damped thock. Low end heavy with almost no ping \u2014 foam-modded vibes.",
   "sample_rate": 48000,
   "defaults": {
     "volume": 0.95,
