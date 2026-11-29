@@ -1,0 +1,114 @@
+{
+  "spec_version": 1,
+  "id": "clacky-clickies",
+  "name": "Clacky Clickies (demo)",
+  "author": "Thockly built-in (synthesized)",
+  "license": "CC0",
+  "description": "Bright, clicky and snappy. A higher tick with a crisp top end.",
+  "sample_rate": 48000,
+  "defaults": {
+    "volume": 0.8,
+    "pitch_jitter_cents": 25,
+    "volume_jitter": 0.08
+  },
+  "groups": {
+    "alpha": {
+      "down": [
+        "alpha_d1.wav",
+        "alpha_d2.wav",
+        "alpha_d3.wav"
+      ],
+      "up": [
+        "alpha_u1.wav"
+      ]
+    },
+    "space": {
+      "down": [
+        "space_d1.wav",
+        "space_d2.wav"
+      ],
+      "up": [
+        "space_u1.wav"
+      ]
+    },
+    "enter": {
+      "down": [
+        "enter_d1.wav",
+        "enter_d2.wav"
+      ],
+      "up": [
+        "enter_u1.wav"
+      ]
+    },
+    "backspace": {
+      "down": [
+        "backspace_d1.wav",
+        "backspace_d2.wav"
+      ],
+      "up": [
+        "backspace_u1.wav"
+      ]
+    },
+    "modifier": {
+      "down": [
+        "modifier_d1.wav",
+        "modifier_d2.wav"
+      ],
+      "up": [
+        "modifier_u1.wav"
+      ]
+    }
+  },
+  "key_map": {
+    "Space": "space",
+    "Enter": "enter",
+    "Backspace": "backspace",
+    "ShiftLeft": "modifier",
+    "ShiftRight": "modifier",
+    "ControlLeft": "modifier",
+    "ControlRight": "modifier",
+    "AltLeft": "modifier",
+    "AltRight": "modifier",
+    "MetaLeft": "modifier",
+    "MetaRight": "modifier",
+    "Tab": "modifier",
+    "CapsLock": "modifier",
+    "KeyA": "alpha",
+    "KeyB": "alpha",
+    "KeyC": "alpha",
+    "KeyD": "alpha",
+    "KeyE": "alpha",
+    "KeyF": "alpha",
+    "KeyG": "alpha",
+    "KeyH": "alpha",
+    "KeyI": "alpha",
+    "KeyJ": "alpha",
+    "KeyK": "alpha",
+    "KeyL": "alpha",
+    "KeyM": "alpha",
+    "KeyN": "alpha",
+    "KeyO": "alpha",
+    "KeyP": "alpha",
+    "KeyQ": "alpha",
+    "KeyR": "alpha",
+    "KeyS": "alpha",
+    "KeyT": "alpha",
+    "KeyU": "alpha",
+    "KeyV": "alpha",
+    "KeyW": "alpha",
+    "KeyX": "alpha",
+    "KeyY": "alpha",
+    "KeyZ": "alpha",
+    "Digit0": "alpha",
+    "Digit1": "alpha",
+    "Digit2": "alpha",
+    "Digit3": "alpha",
+    "Digit4": "alpha",
+    "Digit5": "alpha",
+    "Digit6": "alpha",
+    "Digit7": "alpha",
+    "Digit8": "alpha",
+    "Digit9": "alpha"
+  },
+  "fallback_group": "alpha"
+}
