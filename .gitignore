@@ -1,0 +1,23 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / UI
+ui/node_modules/
+ui/dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated binary assets (regenerate with tools/generate_packs.py and
+tools/make_icons.py)
+packs/*/*.wav
+src-tauri/icons/*.png
+src-tauri/icons/*.ico
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
