@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  /* playful dotted-paper background */
+  background-color: #fff6e9;
+  background-image: radial-gradient(#e8d9c0 1.4px, transparent 1.4px);
+  background-size: 22px 22px;
+  color: #2b2320;
+  font-family: "Baloo 2", "Comic Sans MS", system-ui, sans-serif;
+  user-select: none;
+  overflow: hidden;
+}
+
+@layer components {
+  /* chunky sticker card */
+  .sticker {
+    @apply bg-white border-[3px] border-ink rounded-3xl shadow-sticker;
+  }
+  .sticker-btn {
+    @apply inline-flex items-center gap-2 border-[3px] border-ink rounded-2xl
+           font-bold shadow-sticker-sm active:shadow-pressed
+           active:translate-x-[2px] active:translate-y-[2px]
+           transition-transform duration-75 cursor-pointer;
+  }
+  .tab-pill {
+    @apply px-5 py-2 rounded-full border-[3px] border-ink font-extrabold text-lg
+           shadow-sticker-sm cursor-pointer select-none;
+  }
+}
+
+/* chunky custom range slider */
+input[type="range"].toon-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  border-radius: 9999px;
+  border: 3px solid #2b2320;
+  background: #ffe9c7;
+  outline: none;
+}
+input[type="range"].toon-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 3px solid #2b2320;
+  background: #ff6b57;
+  box-shadow: 2px 2px 0 0 #2b2320;
+  cursor: grab;
+}
+input[type="range"].toon-range::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 3px solid #2b2320;
+  background: #ff6b57;
+  box-shadow: 2px 2px 0 0 #2b2320;
+  cursor: grab;
+}
