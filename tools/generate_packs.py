@@ -179,7 +179,7 @@ PROFILES = {
     "deep-abyss": {
         "name": "Deep Abyss (demo)",
         "author": "Thockly built-in (synthesized)",
-        "description": "Deep, damped thock. Low end heavy with almost no ping — foam-modded vibes.",
+        "description": "Deep, damped thock. Low end heavy with almost no ping \u2014 foam-modded vibes.",
         "params": {
             "body_freqs": [(95, 1.0), (170, 0.7), (620, 0.10)],
             "body_decay": 34.0,
