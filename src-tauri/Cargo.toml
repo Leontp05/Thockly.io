@@ -1,0 +1,48 @@
+[package]
+name = "thockly"
+version = "0.1.0"
+description = "Plays realistic mechanical-keyboard sounds while you type. Privacy first: Thockly never records what you type."
+authors = ["Thockly contributors"]
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# --- Global keyboard capture (Phase 0) -------------------------------------
+# The `windows` crate gives us SetWindowsHookExW(WH_KEYBOARD_LL),
+# QueryPerformanceCounter and foreground-process queries.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+] }
+winreg = "0.52"
+
+# --- Audio engine (Phase 0) -------------------------------------------------
+cpal = "0.15"          # WASAPI shared-mode output
+hound = "3"            # WAV decoding (16/24-bit PCM). OGG support lands with symphonia later.
+
+# --- Concurrency / plumbing -------------------------------------------------
+crossbeam-channel = "0.5"  # lock-free-ish MPMC channel: hook -> consumer thread
+rtrb = "0.3"               # realtime ring buffer: audio callback -> latency stats (no alloc, no lock)
+arc-swap = "1"             # atomic pack swapping with zero glitch
+dirs = "5"                 # %APPDATA% resolution
+rand = "0.8"               # round-robin jitter / sample selection
+
+# Global hotkey (Ctrl+Alt+K default) from the Tauri ecosystem.
+global-hotkey = "0.6"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
