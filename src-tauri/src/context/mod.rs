@@ -64,7 +64,10 @@ pub fn evaluate(rules: &[Rule], d: &Detections) -> ResolvedContext {
         };
         if hit {
             match &r.action {
-                Action::Mute => return out, // mute short-circuits
+                Action::Mute => {
+                    out.muted = true;
+                    return out; // mute short-circuits
+                }
                 Action::UsePack(p) => out.pack_override = Some(p.clone()),
             }
         }
@@ -115,11 +118,11 @@ pub fn foreground_process() -> Option<String> {
 
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.0 == 0 {
+        if hwnd.0.is_null() {
             return None;
         }
         let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, &mut pid);
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == 0 {
             return None;
         }
@@ -153,9 +156,11 @@ use std::path::Path;
 //     LastUsedTimeStart / LastUsedTimeStop (FILETIME, present while in use)
 // NonPackaged apps live under ...\microphone\NonPackaged\{app#exe}.
 //
-// "In use" = some app with Value=Allow has LastUsedTimeStart newer than its
-// LastUsedTimeStop. This is the same mechanism many tray meters use; it is
-// cheap (registry read) and needs no admin rights.
+// "In use" = some app has LastUsedTimeStart newer than its LastUsedTimeStop
+// (Stop stays 0 while the mic is open). No per-app "Allow" value is required:
+// recent Windows 11 builds omit it for desktop apps (see `mic_in_use_decision`).
+// This is the same mechanism many tray meters use; it is cheap (registry read)
+// and needs no admin rights.
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -200,14 +205,32 @@ pub fn mic_in_use() -> bool {
 fn app_in_use(app: &winreg::RegKey) -> bool {
     use winreg::RegValue;
 
-    let allowed: Result<String, _> = app.get_value("Value");
-    if allowed.as_deref() != Ok("Allow") {
-        return false;
-    }
+    let value: Option<String> = app.get_value("Value").ok();
     let start: Option<RegValue> = app.get_raw_value("LastUsedTimeStart").ok();
     let stop: Option<RegValue> = app.get_raw_value("LastUsedTimeStop").ok();
+    mic_in_use_decision(
+        value.as_deref(),
+        start.as_ref().map(raw_u64),
+        stop.as_ref().map(raw_u64),
+    )
+}
+
+/// Decision core for one consent-store entry, kept pure so it is testable:
+/// the microphone is in use iff a `LastUsedTimeStart` is newer than the last
+/// `LastUsedTimeStop` (Windows keeps Stop at 0 while the mic is open).
+///
+/// `value` is the per-app consent ("Allow"/"Deny") *when Windows wrote one*.
+/// It must NOT be required to be "Allow": recent Windows 11 builds create
+/// `NonPackaged` entries (Chrome, desktop Zoom, Discord, ...) with no `Value`
+/// name at all, and requiring "Allow" silently disabled detection for every
+/// desktop app on those builds. A denied app never gets a Start, so only an
+/// explicit "Deny" is a veto.
+fn mic_in_use_decision(value: Option<&str>, start: Option<u64>, stop: Option<u64>) -> bool {
+    if matches!(value, Some(v) if v.eq_ignore_ascii_case("Deny")) {
+        return false;
+    }
     match (start, stop) {
-        (Some(s), Some(t)) => raw_u64(&s) > raw_u64(&t),
+        (Some(s), Some(t)) => s > t,
         (Some(_), None) => true, // started, never stopped -> in use
         _ => false,
     }
@@ -215,11 +238,12 @@ fn app_in_use(app: &winreg::RegKey) -> bool {
 
 #[cfg(windows)]
 fn raw_u64(v: &winreg::RegValue) -> u64 {
-    match &v.vtype {
-        winreg::RegType::REG_QWORD => {
+    use winreg::enums::RegType;
+    match v.vtype {
+        RegType::REG_QWORD => {
             u64::from_le_bytes(v.bytes.as_slice().try_into().unwrap_or([0; 8]))
         }
-        winreg::RegType::REG_DWORD => u32::from_le_bytes(v.bytes.as_slice().try_into().unwrap_or([0; 4])) as u64,
+        RegType::REG_DWORD => u32::from_le_bytes(v.bytes.as_slice().try_into().unwrap_or([0; 4])) as u64,
         _ => 0,
     }
 }
@@ -227,14 +251,67 @@ fn raw_u64(v: &winreg::RegValue) -> u64 {
 // ---------------------------------------------------------------------------
 // Headphone detection (best-effort).
 //
-// TODO(Phase 1.1): enumerate render endpoints via IMMDeviceEnumerator and read
-// the FormFactor property (Headphones = 3, Headset = 5). Many laptop drivers
-// do not expose it, which is why rules treat None as "unknown, rule skipped".
+// Reads the FormFactor property of the default render endpoint via
+// IMMDeviceEnumerator: Headphones (3) or Headset (5) => Some(true), anything
+// else identifiable (e.g. Speakers = 1) => Some(false). Many laptop drivers
+// do not expose a useful FormFactor (or report Speakers for wired jacks),
+// which is why rules treat None as "unknown, rule skipped".
 // ---------------------------------------------------------------------------
+
+/// Map an EndpointFormFactor value to "is this private listening?".
+/// Digital/HDMI/line-out and unknown values get no verdict, so a rule can
+/// never mute by accident on an endpoint we do not understand.
+#[cfg(any(windows, test))]
+fn classify_form_factor(form_factor: Option<u32>) -> Option<bool> {
+    const SPEAKERS: u32 = 1;
+    const HEADPHONES: u32 = 3;
+    const HEADSET: u32 = 5;
+    match form_factor {
+        Some(HEADPHONES | HEADSET) => Some(true),
+        Some(SPEAKERS) => Some(false),
+        _ => None,
+    }
+}
 
 #[cfg(windows)]
 pub fn headphones_connected() -> Option<bool> {
-    None // documented stub; see comment above
+    use windows::core::{GUID, PROPVARIANT};
+    use windows::core::imp::VT_UI4;
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
+
+    // DEVPKEY_Device_FormFactor (the `windows` crate does not ship this key).
+    const PKEY_DEVICE_FORM_FACTOR: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+        pid: 0,
+    };
+
+    unsafe {
+        // The 500 ms poller thread owns its COM apartment; S_OK / S_FALSE are
+        // both fine and RPC_E_CHANGED_MODE only means it is already initialized.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let store: IPropertyStore = device.OpenPropertyStore(STGM_READ).ok()?;
+
+        let mut pv: PROPVARIANT = store.GetValue(&PKEY_DEVICE_FORM_FACTOR).ok()?;
+        // The raw view is a tagged union; we only touch `ulVal` when the
+        // tag says VT_UI4. Reading a union field is the only unsafe part.
+        let raw = *pv.as_raw();
+        let form = if raw.Anonymous.Anonymous.vt == VT_UI4 {
+            Some(raw.Anonymous.Anonymous.Anonymous.ulVal)
+        } else {
+            None
+        };
+        let _ = PropVariantClear(&mut pv);
+        classify_form_factor(form)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -325,5 +402,29 @@ mod tests {
         assert!(!evaluate(&rules, &d(false, None, None)).muted, "unknown must not mute");
         assert!(evaluate(&rules, &d(false, Some(false), None)).muted);
         assert!(!evaluate(&rules, &d(false, Some(true), None)).muted);
+    }
+
+    #[test]
+    fn headphone_detection_is_conservative() {
+        let c = super::classify_form_factor;
+        assert_eq!(c(Some(3)), Some(true), "headphones");
+        assert_eq!(c(Some(5)), Some(true), "headset");
+        assert_eq!(c(Some(1)), Some(false), "speakers");
+        assert_eq!(c(Some(9)), None, "digital / HDMI -> no verdict");
+        assert_eq!(c(None), None, "property missing -> no verdict");
+    }
+
+    /// Regression: detection used to require a per-app `Value == "Allow"`,
+    /// which recent Windows 11 builds never write for desktop apps.
+    #[test]
+    fn mic_detection_does_not_require_a_per_app_allow_value() {
+        // no `Value` name at all (Windows 11 NonPackaged entries)
+        assert!(!mic_in_use_decision(None, None, None), "never used -> idle");
+        assert!(!mic_in_use_decision(None, Some(100), Some(200)), "stopped -> idle");
+        assert!(mic_in_use_decision(None, Some(300), Some(200)), "start newer than stop -> in use");
+        assert!(mic_in_use_decision(None, Some(300), Some(0)), "Stop stays 0 while the mic is open");
+        // explicit consent entries
+        assert!(mic_in_use_decision(Some("Allow"), Some(300), Some(0)));
+        assert!(!mic_in_use_decision(Some("Deny"), Some(300), Some(0)));
     }
 }

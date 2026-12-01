@@ -90,8 +90,8 @@ pub fn room_impulse(preset: RoomPreset, sample_rate: u32) -> Vec<f32> {
     // diffuse tail: low-passed noise with exponential decay (~ -18 dB / 50 ms)
     let mut lp = 0.0f32;
     for i in 1..len {
-        let t = i as f32 / sample_rate as f32;
-        let decay = (-t * 18.0 / 50.0 * 2.302585).exp();
+        let t_ms = i as f32 / sample_rate as f32 * 1000.0;
+        let decay = (-t_ms * 18.0 / 50.0 * 2.302585).exp();
         lp += 0.25 * (next() as f32 - lp); // one-pole LP at ~few kHz
         ir[i] += lp * decay * 0.35;
     }

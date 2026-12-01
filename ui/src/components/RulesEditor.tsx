@@ -10,13 +10,25 @@ function condLabel(c: Condition): string {
   switch (c.when) {
     case "mic_in_use": return "Microphone is in use";
     case "no_headphones": return "No headphones connected";
-    case "process_is": return `App is "${c.arg}"`;
+    case "process_is": return "App is focused:";
     case "always": return "Always";
   }
 }
 
 function actionLabel(a: Action): string {
   return a.then === "mute" ? "Mute Thockly" : `Use pack "${a.arg}"`;
+}
+
+// Conditions offered for a new mute rule. Per-app rules start as "app.exe"
+// and the name is edited in place on the rule card.
+const MUTE_CONDITIONS: { label: string; condition: Condition }[] = [
+  { label: "Microphone is in use", condition: { when: "mic_in_use" } },
+  { label: "No headphones connected", condition: { when: "no_headphones" } },
+  { label: "A specific app is focused", condition: { when: "process_is", arg: "app.exe" } },
+];
+
+function setCondition(rules: Rule[], i: number, condition: Condition): Rule[] {
+  return rules.map((r, j) => (j === i ? { ...r, condition } : r));
 }
 
 export default function RulesEditor({
@@ -51,14 +63,26 @@ export default function RulesEditor({
           </p>
         </div>
         <div className="flex gap-2">
-          <button
+          <select
             className="sticker-btn bg-lemon px-3 py-2 text-sm"
-            onClick={() =>
-              update([...rules, { condition: { when: "mic_in_use" }, action: { then: "mute" }, enabled: true }])
-            }
+            defaultValue=""
+            onChange={(e) => {
+              const choice = MUTE_CONDITIONS[Number(e.target.value)];
+              if (!choice) return;
+              e.target.value = "";
+              update([
+                ...rules,
+                { condition: choice.condition, action: { then: "mute" }, enabled: true },
+              ]);
+            }}
           >
-            + Mute rule
-          </button>
+            <option value="">+ Mute rule…</option>
+            {MUTE_CONDITIONS.map((c, i) => (
+              <option key={c.label} value={i}>
+                {c.label}
+              </option>
+            ))}
+          </select>
           <select
             className="sticker-btn bg-white px-3 py-2 text-sm"
             defaultValue=""
@@ -66,10 +90,11 @@ export default function RulesEditor({
               const packId = e.target.value;
               if (!packId) return;
               e.target.value = "";
+              // Per-app pack rule; rename "app.exe" on the card, e.g. "winword.exe".
               update([...rules, { condition: { when: "process_is", arg: "app.exe" }, action: { then: "use_pack", arg: packId }, enabled: true }]);
             }}
           >
-            <option value="">+ Pack rule…</option>
+            <option value="">+ Pack rule for an app…</option>
             {packs.map((p) => (
               <option key={p} value={p}>use pack {p}</option>
             ))}
@@ -80,18 +105,34 @@ export default function RulesEditor({
       <AnimatePresence initial={false}>
         {rules.map((r, i) => (
           <motion.div
-            key={`${i}-${JSON.stringify(r.condition)}-${JSON.stringify(r.action)}`}
+            // Index key: a rule's identity is its position; a content key would
+            // remount the card on every keystroke in the process-name field.
+            key={i}
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, x: 40 }}
             className={`sticker-btn justify-between px-4 py-3 mb-2 ${r.enabled ? "bg-white" : "bg-paper opacity-60"}`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <span className="bg-ink text-white rounded-lg px-2 py-0.5 text-sm font-extrabold">
                 {i + 1}
               </span>
               <span className="font-bold">
-                IF {condLabel(r.condition)} <span className="opacity-60">THEN</span> {actionLabel(r.action)}
+                IF {condLabel(r.condition)}
+                {r.condition.when === "process_is" && (
+                  <input
+                    value={r.condition.arg}
+                    spellCheck={false}
+                    placeholder="winword.exe"
+                    title="Process name, e.g. winword.exe, chrome.exe, Code.exe (case-insensitive)"
+                    onChange={(e) =>
+                      update(setCondition(rules, i, { when: "process_is", arg: e.target.value }))
+                    }
+                    onClick={(e) => e.stopPropagation()}
+                    className="sticker-btn bg-paper px-2 py-0.5 mx-2 w-44 text-sm font-bold normal-case"
+                  />
+                )}{" "}
+                <span className="opacity-60">THEN</span> {actionLabel(r.action)}
               </span>
             </div>
             <div className="flex gap-1 text-sm">

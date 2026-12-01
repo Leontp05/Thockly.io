@@ -3,7 +3,7 @@
  * Cards wobble playfully on hover (cartoony style).
  */
 import { motion } from "framer-motion";
-import { api, type PackInfo } from "../api";
+import { type PackInfo } from "../api";
 
 export default function PackGallery({
   packs,

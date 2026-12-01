@@ -59,9 +59,12 @@ dev mode the app finds it via relative paths; `tauri.conf.json` already lists
 - **Keys tab**: type anywhere and watch the cartoon keyboard bounce; click any
   keycap to preview that sound group; switch packs.
 - **Sound tab**: volume, stereo width (left keys sound left!), pitch/volume
-  jitter, room presets (Desk / Small Room / Studio).
-- **Rules tab**: e.g. "IF microphone is in use THEN mute", "IF app is
-  winword.exe THEN use pack typewriter". First match wins.
+  jitter, room presets (Desk / Small Room / Studio), and a **Start with
+  Windows** toggle (HKCU Run key — no admin rights).
+- **Rules tab**: "IF microphone is in use THEN mute", "IF no headphones THEN
+  mute", or "IF app is winword.exe THEN use pack typewriter" — the process
+  name is editable on the card, first match wins. When a per-app rule stops
+  matching, your previously chosen pack comes back.
 
 ## Sound packs
 
@@ -95,7 +98,7 @@ thockly/
 ├─ src-tauri/      Rust: input/ audio/ packs/ context/ + commands, settings
 ├─ ui/             React + TypeScript + Tailwind (cartoony UI)
 ├─ packs/          built-in sound packs (generated)
-└─ tools/          generate_packs.py — synthesize demo packs
+└─ tools/          generate_packs.py (demo packs) + make_icons.py (app icons)
 ```
 
 ## Roadmap

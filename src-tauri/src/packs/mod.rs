@@ -96,7 +96,11 @@ impl LoadedPack {
                 "Space" => Some("space"),
                 "Enter" => Some("enter"),
                 "Backspace" => Some("backspace"),
-                l if l.starts_with("Key") || l.starts_with("Digit") || l.starts_with("Numpad") => {
+                l if l.starts_with("Key")
+                    || l.starts_with("Digit")
+                    || l.starts_with("Numpad")
+                    || PUNCTUATION.contains(&l) =>
+                {
                     Some("alpha")
                 }
                 _ => Some("modifier"),
@@ -107,6 +111,22 @@ impl LoadedPack {
             .filter(|n| self.groups.contains_key(*n))
     }
 }
+
+/// Punctuation keys are ordinary switches: they take the `alpha` group, not
+/// `modifier` (otherwise every `.` and `,` sounds like a Shift press).
+const PUNCTUATION: [&str; 11] = [
+    "Semicolon",
+    "Equal",
+    "Comma",
+    "Minus",
+    "Period",
+    "Slash",
+    "Backquote",
+    "BracketLeft",
+    "Backslash",
+    "BracketRight",
+    "Quote",
+];
 
 /// Round-robin per group with immediate-repeat avoidance.
 pub struct SamplePicker {
@@ -357,5 +377,69 @@ mod tests {
             fallback_group: "alpha".into(),
         };
         assert!(validate_manifest(&m).is_err());
+    }
+
+    /// A pack with the five standard groups and an EMPTY key_map, so the
+    /// built-in defaults in `group_for_key` decide everything.
+    fn pack_with_standard_groups() -> LoadedPack {
+        let groups = ["alpha", "space", "enter", "backspace", "modifier"]
+            .into_iter()
+            .map(|g| (g.to_string(), GroupSamples { down: vec![0], up: vec![0] }))
+            .collect();
+        LoadedPack {
+            id: "t".into(),
+            name: "t".into(),
+            author: String::new(),
+            license: String::new(),
+            description: String::new(),
+            defaults: PackDefaults { volume: 1.0, pitch_jitter_cents: 0.0, volume_jitter: 0.0 },
+            groups,
+            key_map: HashMap::new(),
+            fallback_group: "alpha".into(),
+        }
+    }
+
+    /// Regression: punctuation used to fall into the `modifier` default.
+    #[test]
+    fn punctuation_is_alpha_not_modifier() {
+        let p = pack_with_standard_groups();
+        for vk in [0xBAu32, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE] {
+            let logical = crate::input::keys::logical_key(vk).expect("punctuation has a logical name");
+            assert_eq!(p.group_for_key(logical), Some("alpha"), "{logical} must not sound like a modifier");
+        }
+        assert_eq!(p.group_for_key("ShiftLeft"), Some("modifier"));
+        assert_eq!(p.group_for_key("KeyA"), Some("alpha"));
+        assert_eq!(p.group_for_key("Space"), Some("space"));
+    }
+
+    /// End-to-end load of the generated demo packs (decode -> resample ->
+    /// bake) for every room preset. Skips when the WAVs have not been
+    /// generated. `cargo test loads_generated_packs -- --nocapture` prints
+    /// per-pack bake timings.
+    #[test]
+    fn loads_generated_packs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs");
+        let installed = list_installed(&root);
+        if installed.is_empty() {
+            eprintln!("skipping: no packs under {} (run tools/generate_packs.py)", root.display());
+            return;
+        }
+        assert!(installed.len() >= 3, "Phase 1 ships at least 3 built-in packs");
+        for (dir, manifest) in &installed {
+            for room in [RoomPreset::Desk, RoomPreset::SmallRoom, RoomPreset::Studio] {
+                let t = std::time::Instant::now();
+                let (samples, pack) =
+                    load_pack(dir, 48_000, room).unwrap_or_else(|e| panic!("{}: {e}", manifest.id));
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(samples.len(), 16, "{}: every manifest sample decoded once", manifest.id);
+                for (name, g) in &pack.groups {
+                    for idx in g.down.iter().chain(g.up.iter()) {
+                        assert!(*idx < samples.len(), "{}/{name}: sample index out of range", manifest.id);
+                        assert!(samples[*idx].data.len() > 1000, "{}/{name}: suspiciously short sample", manifest.id);
+                    }
+                }
+                eprintln!("{:<15} {:<11} {:>7.1} ms", manifest.id, format!("{room:?}"), ms);
+            }
+        }
     }
 }

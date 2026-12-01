@@ -128,6 +128,23 @@ export default function SoundControls({
             api.setJitter(settings.pitch_jitter_cents, v);
           }}
         />
+
+        {/* Start with Windows — writes the HKCU Run key */}
+        <button
+          onClick={() => {
+            const next = !settings.start_with_windows;
+            api.setStartWithWindows(next).then(() => patch({ start_with_windows: next }));
+          }}
+          className={`sticker-btn justify-between px-4 py-2.5 w-full mt-2 ${
+            settings.start_with_windows ? "bg-sky" : "bg-white"
+          }`}
+          title="Launch Thockly (minimized to tray) when Windows starts"
+        >
+          <span className="font-extrabold text-sm">Start with Windows</span>
+          <span className="text-xs font-bold opacity-70">
+            {settings.start_with_windows ? "ON" : "OFF"}
+          </span>
+        </button>
       </div>
 
       <div className="sticker p-5">

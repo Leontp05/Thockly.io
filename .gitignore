@@ -1,5 +1,5 @@
 # Rust
-/target/
+target/
 **/*.rs.bk
 
 # Node / UI
@@ -8,6 +8,7 @@ dist/
 
 # Tauri generated
 gen/schemas/
+src-tauri/gen/
 
 # Python
 __pycache__/

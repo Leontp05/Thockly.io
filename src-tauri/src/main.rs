@@ -23,10 +23,16 @@ mod settings;
 
 use commands::AppState;
 use std::sync::Arc;
+use tauri::Manager;
 
 fn main() {
     // ---- Settings ---------------------------------------------------------
     let app_settings = settings::load();
+    // Re-apply the Run entry so it always points at the current exe (dev
+    // builds, moved installs). Best-effort: a failure must not block startup.
+    if app_settings.start_with_windows {
+        let _ = settings::apply_start_with_windows(true);
+    }
 
     // ---- Audio engine (must come first: it reports the device sample rate)
     let engine = match audio::AudioEngine::new() {
@@ -53,6 +59,7 @@ fn main() {
             commands::get_rules,
             commands::set_rules,
             commands::get_context,
+            commands::set_start_with_windows,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -107,7 +114,6 @@ fn main() {
 
             // ---- Context poller (cheap, 500 ms) -----------------------------
             let ctx_state = state.clone();
-            let ctx_handle = handle.clone();
             std::thread::Builder::new()
                 .name("thockly-context".into())
                 .spawn(move || loop {
@@ -126,18 +132,13 @@ fn main() {
                     if resolved.muted {
                         ctx_state.engine.lock().unwrap().all_off();
                     }
-                    // Pack override from rules: switch packs on change.
+                    // Pack override from rules: install whichever pack applies
+                    // now — the rule's pack when a rule matches, the user's
+                    // own pack again once it stops matching.
                     if pack_override_changed {
-                        if let Some(id) = &resolved.pack_override {
-                            if let Some(root) = commands::find_packs_root() {
-                                let dir = packs::list_installed(&root)
-                                    .into_iter()
-                                    .find(|(_, m)| &m.id == id)
-                                    .map(|(d, _)| d);
-                                if let Some(dir) = dir {
-                                    let _ = commands::install_pack_dir_arc(&ctx_state, &dir);
-                                }
-                            }
+                        match commands::apply_active_pack(&ctx_state) {
+                            Ok(id) => println!("[thockly] rule pack switch -> '{id}'"),
+                            Err(e) => eprintln!("[thockly] rule pack switch failed: {e}"),
                         }
                     }
                     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -147,19 +148,34 @@ fn main() {
             use tauri::menu::{Menu, MenuItem};
             use tauri::tray::TrayIconBuilder;
 
+            let show_item = MenuItem::with_id(&handle, "show", "Open Thockly", true, None::<&str>)?;
             let toggle_item = MenuItem::with_id(&handle, "toggle", "Toggle sounds (Ctrl+Alt+K)", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(&handle, "quit", "Quit Thockly", true, None::<&str>)?;
-            let menu = Menu::with_items(&handle, &[&toggle_item, &quit_item])?;
+            let menu = Menu::with_items(&handle, &[&show_item, &toggle_item, &quit_item])?;
 
             TrayIconBuilder::with_id("thockly-tray")
                 .icon(handle.default_window_icon().expect("app icon missing").clone())
                 .tooltip("Thockly — keyboard sounds, zero keylogging")
                 .menu(&menu)
+                // Left click reopens the window (closing it only hides it);
+                // right click opens the menu, as Windows users expect.
+                .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     match event.id().as_ref() {
+                        "show" => show_main_window(app),
                         "toggle" => toggle_sounds(app),
                         "quit" => app.exit(0),
                         _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Left,
+                        button_state: tauri::tray::MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
                     }
                 })
                 .build(&handle)?;
@@ -180,29 +196,28 @@ fn main() {
                     .name("thockly-hotkey".into())
                     .spawn(move || {
                         let rx = GlobalHotKeyEvent::receiver();
-                        while let Ok(_ev) = rx.recv() {
-                            toggle_sounds_state(&hk_state);
+                        while let Ok(ev) = rx.recv() {
+                            // global-hotkey also emits `Released` once the keys
+                            // go up; toggling on both events would flip twice
+                            // per press and cancel out.
+                            if ev.state == global_hotkey::HotKeyState::Pressed {
+                                toggle_sounds_state(&hk_state);
+                            }
                         }
                     })?;
             }
 
             // ---- Initial pack install ---------------------------------------
             let init_state = state.clone();
-            if let Some(root) = commands::find_packs_root() {
-                let wanted = init_state.settings.lock().unwrap().pack_id.clone();
-                let installed = packs::list_installed(&root);
-                let chosen = installed
-                    .iter()
-                    .find(|(_, m)| m.id == wanted)
-                    .or_else(|| installed.first());
-                if let Some((dir, m)) = chosen {
-                    match commands::install_pack_dir_arc(&init_state, dir) {
-                        Ok(_) => println!("[thockly] pack '{}' loaded", m.name),
-                        Err(e) => eprintln!("[thockly] pack load failed: {e}"),
-                    }
-                } else {
-                    eprintln!("[thockly] no packs found in {}", root.display());
-                }
+            // The resolved override is still None here, so this loads the
+            // user's chosen pack (or the first found); the first context poll
+            // installs a rule's pack if one matches already.
+            match commands::active_pack_dir(&init_state) {
+                Ok(dir) => match commands::install_pack_dir(&init_state, &dir, false) {
+                    Ok(id) => println!("[thockly] pack '{id}' loaded"),
+                    Err(e) => eprintln!("[thockly] pack load failed: {e}"),
+                },
+                Err(e) => eprintln!("[thockly] {e}"),
             }
 
             Ok(())
@@ -216,6 +231,15 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Thockly");
+}
+
+/// Bring the main window back (closing it only hides it) and focus it.
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 /// Toggle from the tray (needs the app handle).

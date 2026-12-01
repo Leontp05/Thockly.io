@@ -26,11 +26,14 @@
 pub mod dsp;
 
 use arc_swap::ArcSwap;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::Producer;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
-use windows::Win32::System::SystemInformation::QueryPerformanceCounter;
+use windows::Win32::System::Performance::{
+    QueryPerformanceCounter, QueryPerformanceFrequency,
+};
 
 pub use dsp::RoomPreset;
 
@@ -110,10 +113,15 @@ pub struct AudioEngine {
     voices: Arc<Vec<Voice>>,
     state: Arc<ArcSwap<EngineState>>,
     latency_tx: Arc<RtProducer>,
-    stream: cpal::Stream,
     steal_cursor: AtomicU32, // round-robin steal pointer
     pub sample_rate: u32,
     pub channels: u16,
+    // NOTE: the cpal `Stream` handle is deliberately NOT stored here. It is
+    // !Send on WASAPI (it wraps a raw event HANDLE), which would poison
+    // `AppState: Send` for Tauri-managed state. The stream must simply stay
+    // alive for the process lifetime, so `new()` leaks it on purpose — the
+    // same pattern already used for the latency-stats thread and hotkey
+    // manager. Dropping the handle would stop the stream.
 }
 
 impl AudioEngine {
@@ -144,7 +152,7 @@ impl AudioEngine {
         let (producer, consumer) = rtrb::RingBuffer::<u64>::new(4096);
         let latency_tx = Arc::new(RtProducer::new(producer));
 
-        let sample_rate = config.sample_rate;
+        let sample_rate = config.sample_rate.0;
         let channels = config.channels;
         let cb_voices = Arc::clone(&voices);
         let cb_state = Arc::clone(&state);
@@ -162,6 +170,11 @@ impl AudioEngine {
             )
             .map_err(|e| format!("failed to build output stream: {e}"))?;
         stream.play().map_err(|e| format!("failed to start stream: {e}"))?;
+        // Leak the stream handle: it must outlive everything (see the struct
+        // note above). Without this the stream would stop when the handle
+        // drops, and the handle itself is !Send so it cannot be parked in
+        // shared state either.
+        std::mem::forget(stream);
 
         let stats = LatencyStatsThread::spawn(consumer);
         std::mem::forget(stats); // runs for the app lifetime
@@ -170,7 +183,6 @@ impl AudioEngine {
             voices,
             state,
             latency_tx,
-            stream,
             steal_cursor: AtomicU32::new(0),
             sample_rate,
             channels,
@@ -294,19 +306,47 @@ fn render(
             if t_hook > 0 {
                 let delta = audio_now_us().saturating_sub(t_hook);
                 latency_tx.with(|p| {
-                    let _ = p.try_push(delta); // full ring -> drop, never block
+                    let _ = p.push(delta); // full ring -> drop, never block
                 });
             }
         }
     }
 }
 
-/// QPC-based timestamp usable from the audio callback (cheap, no allocation).
+/// QPC timestamp in microseconds — the SAME clock and unit as
+/// `input::now_us()`, so a hook timestamp can be subtracted from it directly.
+/// Usable from the audio callback: two user-mode counter reads, no
+/// allocation, no locks.
 pub fn audio_now_us() -> u64 {
+    let mut freq = 0i64;
+    let mut counter = 0i64;
     unsafe {
-        let mut c = 0i64;
-        let _ = QueryPerformanceCounter(&mut c);
-        c as u64
+        let _ = QueryPerformanceFrequency(&mut freq);
+        let _ = QueryPerformanceCounter(&mut counter);
+    }
+    if freq <= 0 {
+        return 0;
+    }
+    ((counter as u128 * 1_000_000u128) / freq as u128) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: this used to return raw QPC *ticks* while the hook
+    /// timestamp is scaled to microseconds, so every latency sample was off
+    /// by an uptime-dependent amount (the two units differ ~10x on a 10 MHz
+    /// QPC) and the printed p50/p95/p99 were meaningless.
+    #[test]
+    fn render_clock_shares_unit_with_hook_clock() {
+        let before = crate::input::now_us();
+        let render = audio_now_us();
+        let after = crate::input::now_us();
+        assert!(
+            before <= render && render <= after,
+            "render clock {render} must fall between hook-clock reads {before}..={after}"
+        );
     }
 }
 

@@ -67,4 +67,6 @@ export const api = {
   getRules: () => invoke<Rule[]>("get_rules"),
   setRules: (rules: Rule[]) => invoke<void>("set_rules", { rules }),
   getContext: () => invoke<ContextDto>("get_context"),
+  setStartWithWindows: (enabled: boolean) =>
+    invoke<void>("set_start_with_windows", { enabled }),
 };

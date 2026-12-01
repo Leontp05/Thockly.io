@@ -82,8 +82,10 @@ Group names can be anything, but the UI special-cases `alpha`, `space`,
 ## Key mapping defaults
 
 If a logical key is absent from `key_map`, Thockly applies these built-in
-rules: `Space→space`, `Enter→enter`, `Backspace→backspace`, `Key*/Digit*/
-Numpad*→alpha`, everything else (`Shift`, `Ctrl`, …) → `modifier`. An empty
+rules: `Space→space`, `Enter→enter`, `Backspace→backspace`, letters, digits,
+numpad and punctuation (`Comma`, `Period`, `Semicolon`, …) → `alpha`,
+everything else (`Shift`, `Ctrl`, `Tab`, …) → `modifier`. Keys without a
+logical name (F-keys, arrows, navigation keys) are silent. An empty
 group (no samples) falls through to `fallback_group`.
 
 ## Anti-machine-gun rules (for creators)

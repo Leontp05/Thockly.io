@@ -78,9 +78,13 @@ drainer, hotkey listener. Pack loading happens on the thread that asked
 
 ## Known limitations (Phase 1)
 
-- Headphone detection is a documented stub (`context::headphones_connected`
-  returns `None`); needs IMMDeviceEnumerator FormFactor work.
+- Headphone detection is best-effort: the default render endpoint's
+  FormFactor property (Headphones/Headset vs Speakers); drivers that omit it
+  yield "unknown" and `no_headphones` rules stay skipped.
 - Room reverb is baked per sample, so tails do not overlap between presses
   (per-press send FX comes in Phase 3's builder DSP chain).
 - OGG packs not yet supported (WAV only); spec reserves the extension.
 - Up-stroke sounds reuse down samples at 45% gain when a pack omits `up`.
+- Rule-driven pack installs never overwrite the user's saved pack choice;
+  two overlapping installs (UI click + rule flip in the same instant) resolve
+  last-write-wins.

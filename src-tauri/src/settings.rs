@@ -69,6 +69,34 @@ pub fn save(s: &Settings) -> Result<(), String> {
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
+/// Sync the `HKCU\...\Run` registry entry with the `start_with_windows`
+/// setting. Per-user (no admin needed), pointing at the *current* exe —
+/// note that in dev mode that is `target/debug/thockly.exe`.
+pub fn apply_start_with_windows(enabled: bool) -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let run =
+        hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_SET_VALUE | KEY_READ)
+            .map_err(|e| format!("cannot open Run key: {e}"))?;
+
+    if !enabled {
+        // Absent value = fine, that is already what we want.
+        run.delete_value("Thockly").or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        }).map_err(|e| format!("cannot remove Run entry: {e}"))?;
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| format!("cannot resolve exe path: {e}"))?;
+    // Quote the path: the Run key command line may contain spaces.
+    let cmdline = format!("\"{}\"", exe.display());
+    run.set_value("Thockly", &cmdline)
+        .map_err(|e| format!("cannot write Run entry: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

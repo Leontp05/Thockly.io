@@ -26,10 +26,10 @@ pub mod keys;
 use crossbeam_channel::Sender;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use windows::core::Result;
-use windows::Win32::Foundation::{HINSTANCE, HHOOK, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
     MSG, WH_KEYBOARD_LL,
@@ -49,7 +49,7 @@ const CHANNEL_CAP: usize = 512;
 
 static EVENT_TX: OnceLock<Sender<keys::KeyEvent>> = OnceLock::new();
 /// Per-VK "currently held" table used to swallow auto-repeat key-down events.
-static HELD: [AtomicBool; 256] = [const AtomicBool::new(false); 256];
+static HELD: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 
 /// Handle that lets the app stop the hook thread cleanly.
 pub struct KeyboardHook {
@@ -82,29 +82,24 @@ use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
 ///
 /// Errors if the channel is already installed (single instance enforced by
 /// `OnceLock`).
-pub fn install() -> Result<KeyboardHook> {
+pub fn install() -> Result<KeyboardHook, String> {
     let (tx, rx) = crossbeam_channel::bounded::<keys::KeyEvent>(CHANNEL_CAP);
     EVENT_TX
         .set(tx)
-        .map_err(|_| {
-            windows::core::Error::new(
-                windows::core::HRESULT(-1),
-                windows::core::HSTRING::from("keyboard hook already installed"),
-            )
-        })?;
+        .map_err(|_| "keyboard hook already installed".to_string())?;
 
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<u32>();
     let thread = std::thread::Builder::new()
         .name("thockly-keyhook".into())
         .spawn(move || {
             let tid = unsafe { GetCurrentThreadId() };
-            let _ = ready_tx.send(Ok(tid));
+            let _ = ready_tx.send(tid);
 
             // SAFETY: standard Win32 hook installation. The hook MUST be
             // installed on the same thread that pumps messages below; Windows
             // delivers hook callbacks there.
             unsafe {
-                let hook: Result<HHOOK> = SetWindowsHookExW(
+                let hook: windows::core::Result<HHOOK> = SetWindowsHookExW(
                     WH_KEYBOARD_LL,
                     Some(hook_proc),
                     // hmod: for WH_KEYBOARD_LL Windows ignores the module, but
@@ -134,9 +129,12 @@ pub fn install() -> Result<KeyboardHook> {
 
                 let _ = UnhookWindowsHookEx(hook);
             }
-        })?;
+        })
+        .map_err(|e| format!("cannot spawn hook thread: {e}"))?;
 
-    let thread_id = ready_rx.recv().expect("hook thread crashed before start")?;
+    let thread_id = ready_rx
+        .recv()
+        .expect("hook thread crashed before start");
     Ok(KeyboardHook { thread, thread_id, receiver: rx })
 }
 

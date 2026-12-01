@@ -277,6 +277,7 @@ def build_pack(out_root: Path, pack_id: str, spec: dict) -> None:
     }
     with open(pdir / "pack.json", "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
+        f.write("\n")
     print(f"[ok] {pack_id}: {len(groups)} groups, "
           f"{sum(len(g['down']) + len(g['up']) for g in groups.values())} samples")
 
